@@ -10,36 +10,31 @@ data class User(
     val email: String,
     val passwordHash: String,
     val createdAt: Instant
-) {
-    companion object {
-        private val emailPattern = Regex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$")
+)
 
-        fun create(id: UUID, name: String, email: String, passwordHash: String, createdAt: Instant): User {
-            val cleanName = normalizeName(name)
-            val normalizedEmail = normalizeEmail(email)
-            return User(id, cleanName, normalizedEmail, passwordHash, createdAt)
-        }
+private val emailPattern = Regex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$")
 
-        fun normalizeName(name: String): String {
-            val cleanName = name.trim()
-            if (cleanName.length !in 2..50) {
-                throw ValidationException("Имя пользователя должно содержать от 2 до 50 символов")
-            }
-            return cleanName
-        }
+fun createUser(id: UUID, name: String, email: String, passwordHash: String, createdAt: Instant): User =
+    User(id, normalizeUserName(name), normalizeEmail(email), passwordHash, createdAt)
 
-        fun normalizeEmail(email: String): String {
-            val normalized = email.trim().lowercase()
-            if (normalized.length !in 3..254 || !emailPattern.matches(normalized)) {
-                throw ValidationException("Некорректный email")
-            }
-            return normalized
-        }
+fun normalizeUserName(name: String): String {
+    val cleanName = name.trim()
+    if (cleanName.length !in 2..50) {
+        throw ValidationException("Имя пользователя должно содержать от 2 до 50 символов")
+    }
+    return cleanName
+}
 
-        fun validatePassword(password: String) {
-            if (password.length !in 8..72) {
-                throw ValidationException("Пароль должен содержать от 8 до 72 символов")
-            }
-        }
+fun normalizeEmail(email: String): String {
+    val normalized = email.trim().lowercase()
+    if (normalized.length !in 3..254 || !emailPattern.matches(normalized)) {
+        throw ValidationException("Некорректный email")
+    }
+    return normalized
+}
+
+fun validatePassword(password: String) {
+    if (password.length !in 8..72) {
+        throw ValidationException("Пароль должен содержать от 8 до 72 символов")
     }
 }

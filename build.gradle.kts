@@ -21,7 +21,8 @@ dependencies {
     implementation("io.ktor:ktor-server-auth-jwt")
     implementation("io.ktor:ktor-server-call-logging")
     implementation("io.ktor:ktor-server-swagger")
-    implementation("com.zaxxer:HikariCP:7.0.2")
+    implementation("org.postgresql:r2dbc-postgresql:1.0.9.RELEASE")
+    implementation("io.r2dbc:r2dbc-pool:1.0.2.RELEASE")
     implementation("org.postgresql:postgresql:42.7.8")
     implementation("org.flywaydb:flyway-core:13.0.0")
     implementation("org.flywaydb:flyway-database-postgresql:13.0.0")
@@ -31,7 +32,6 @@ dependencies {
 
     testImplementation(kotlin("test"))
     testImplementation("io.ktor:ktor-server-test-host")
-    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2")
     testImplementation("org.junit.jupiter:junit-jupiter:5.13.4")
     testImplementation("org.testcontainers:postgresql:1.21.4")
 }

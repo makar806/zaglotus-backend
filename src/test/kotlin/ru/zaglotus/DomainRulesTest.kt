@@ -4,16 +4,16 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import ru.zaglotus.domain.exception.ConflictException
-import ru.zaglotus.domain.model.Deadline
 import ru.zaglotus.domain.model.Difficulty
-import ru.zaglotus.domain.model.Pet
+import ru.zaglotus.domain.model.createDeadline
+import ru.zaglotus.domain.model.createPet
 import java.time.Instant
 import java.util.UUID
 
 class DomainRulesTest {
     @Test
     fun `pet gains level after enough experience`() {
-        val pet = Pet.create(UUID.randomUUID(), "Жора")
+        val pet = createPet(UUID.randomUUID(), "Жора")
 
         val fedPet = pet.feed(100)
 
@@ -25,7 +25,7 @@ class DomainRulesTest {
     @Test
     fun `completed deadline cannot be changed`() {
         val now = Instant.parse("2026-10-21T12:00:00Z")
-        val deadline = Deadline.create(
+        val deadline = createDeadline(
             UUID.randomUUID(),
             UUID.randomUUID(),
             "Сдать лабораторную",

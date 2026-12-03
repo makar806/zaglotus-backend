@@ -9,7 +9,7 @@ import ru.zaglotus.presentation.dto.toResponse
 
 fun Route.petController(petService: PetService) {
     get("/pet") {
-        val pet = databaseCall { petService.get(call.userId()) }
+        val pet = petService.get(call.userId())
         call.respond(pet.toResponse())
     }
 }

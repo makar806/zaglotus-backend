@@ -17,14 +17,12 @@ data class Pet(
         if (experienceReward <= 0) throw ValidationException("Награда должна быть положительной")
         return copy(experience = experience + experienceReward, meals = meals + 1, version = version + 1)
     }
+}
 
-    companion object {
-        fun create(userId: UUID, name: String): Pet {
-            val cleanName = name.trim()
-            if (cleanName.length !in 2..30) {
-                throw ValidationException("Имя питомца должно содержать от 2 до 30 символов")
-            }
-            return Pet(userId, cleanName, 0, 0, 0)
-        }
+fun createPet(userId: UUID, name: String): Pet {
+    val cleanName = name.trim()
+    if (cleanName.length !in 2..30) {
+        throw ValidationException("Имя питомца должно содержать от 2 до 30 символов")
     }
+    return Pet(userId, cleanName, 0, 0, 0)
 }

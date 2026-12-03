@@ -16,16 +16,12 @@ fun Route.authController(authService: AuthService) {
     route("/api/v1/auth") {
         post("/register") {
             val request = call.receive<RegisterRequest>()
-            val result = databaseCall {
-                authService.register(request.name, request.email, request.password, request.petName)
-            }
+            val result = authService.register(request.name, request.email, request.password, request.petName)
             call.respond(HttpStatusCode.Created, AuthResponse(result.userId.toString(), result.name, result.token))
         }
         post("/login") {
             val request = call.receive<LoginRequest>()
-            val result = databaseCall {
-                authService.login(request.email, request.password)
-            }
+            val result = authService.login(request.email, request.password)
             call.respond(AuthResponse(result.userId.toString(), result.name, result.token))
         }
     }

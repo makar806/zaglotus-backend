@@ -1,18 +1,25 @@
 package ru.zaglotus.application.transaction
 
-import java.sql.Connection
-import javax.sql.DataSource
+import io.r2dbc.spi.Connection
+import io.r2dbc.spi.ConnectionFactory
+import reactor.core.publisher.Mono
 
 interface TransactionManager {
     fun <T> execute(block: () -> T): T
 }
 
-class JdbcConnectionContext(private val dataSource: DataSource) {
+class R2dbcConnectionContext(private val factory: ConnectionFactory) {
     private val connectionHolder = ThreadLocal<Connection?>()
 
     fun <T> withConnection(block: (Connection) -> T): T {
         val current = connectionHolder.get()
-        return if (current != null) block(current) else dataSource.connection.use(block)
+        if (current != null) return block(current)
+        val connection = requireNotNull(Mono.from(factory.create()).block())
+        try {
+            return block(connection)
+        } finally {
+            Mono.from(connection.close()).block()
+        }
     }
 
     fun current(): Connection? = connectionHolder.get()
@@ -26,19 +33,24 @@ class JdbcConnectionContext(private val dataSource: DataSource) {
     }
 }
 
-class JdbcTransactionManager(
-    private val dataSource: DataSource,
-    private val connectionContext: JdbcConnectionContext
+class R2dbcTransactionManager(
+    private val connectionContext: R2dbcConnectionContext
 ) : TransactionManager {
     override fun <T> execute(block: () -> T): T {
         if (connectionContext.current() != null) return block()
-        return dataSource.connection.use { connection ->
-            connection.autoCommit = false
+        return connectionContext.withConnection { connection ->
+            Mono.from(connection.beginTransaction()).block()
             connectionContext.bind(connection)
             try {
-                block().also { connection.commit() }
+                val result = block()
+                Mono.from(connection.commitTransaction()).block()
+                result
             } catch (error: Throwable) {
-                connection.rollback()
+                try {
+                    Mono.from(connection.rollbackTransaction()).block()
+                } catch (rollbackError: Throwable) {
+                    error.addSuppressed(rollbackError)
+                }
                 throw error
             } finally {
                 connectionContext.clear()

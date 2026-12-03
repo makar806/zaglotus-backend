@@ -3,8 +3,6 @@ package ru.zaglotus.presentation.controller
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.auth.jwt.JWTPrincipal
 import io.ktor.server.auth.principal
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import ru.zaglotus.domain.exception.UnauthorizedException
 import ru.zaglotus.domain.exception.ValidationException
 import java.time.Instant
@@ -26,6 +24,3 @@ fun parseInstant(value: String): Instant = try {
 } catch (_: DateTimeParseException) {
     throw ValidationException("Дата должна быть в ISO-8601 UTC формате, например 2026-10-22T18:00:00Z")
 }
-
-suspend fun <T> databaseCall(block: () -> T): T =
-    withContext(Dispatchers.IO) { block() }

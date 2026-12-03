@@ -21,52 +21,42 @@ fun Route.deadlineController(deadlineService: DeadlineService) {
     route("/deadlines") {
         post {
             val request = call.receive<DeadlineRequest>()
-            val deadline = databaseCall {
-                deadlineService.create(
-                    call.userId(),
-                    request.title,
-                    request.description,
-                    parseInstant(request.dueAt),
-                    parseDifficulty(request.difficulty)
-                )
-            }
+            val deadline = deadlineService.create(
+                call.userId(),
+                request.title,
+                request.description,
+                parseInstant(request.dueAt),
+                parseDifficulty(request.difficulty)
+            )
             call.respond(HttpStatusCode.Created, deadline.toResponse())
         }
         get {
             val status = call.request.queryParameters["status"]?.let(::parseStatus)
-            val deadlines = databaseCall { deadlineService.list(call.userId(), status) }
+            val deadlines = deadlineService.list(call.userId(), status)
             call.respond(deadlines.map { it.toResponse() })
         }
         get("/{id}") {
-            val deadline = databaseCall {
-                deadlineService.get(call.userId(), parseUuid(call.parameters["id"]))
-            }
+            val deadline = deadlineService.get(call.userId(), parseUuid(call.parameters["id"]))
             call.respond(deadline.toResponse())
         }
         put("/{id}") {
             val request = call.receive<DeadlineRequest>()
-            val deadline = databaseCall {
-                deadlineService.update(
-                    call.userId(),
-                    parseUuid(call.parameters["id"]),
-                    request.title,
-                    request.description,
-                    parseInstant(request.dueAt),
-                    parseDifficulty(request.difficulty)
-                )
-            }
+            val deadline = deadlineService.update(
+                call.userId(),
+                parseUuid(call.parameters["id"]),
+                request.title,
+                request.description,
+                parseInstant(request.dueAt),
+                parseDifficulty(request.difficulty)
+            )
             call.respond(deadline.toResponse())
         }
         delete("/{id}") {
-            databaseCall {
-                deadlineService.delete(call.userId(), parseUuid(call.parameters["id"]))
-            }
+            deadlineService.delete(call.userId(), parseUuid(call.parameters["id"]))
             call.respond(HttpStatusCode.NoContent)
         }
         post("/{id}/complete") {
-            val result = databaseCall {
-                deadlineService.complete(call.userId(), parseUuid(call.parameters["id"]))
-            }
+            val result = deadlineService.complete(call.userId(), parseUuid(call.parameters["id"]))
             call.respond(result.toResponse())
         }
     }

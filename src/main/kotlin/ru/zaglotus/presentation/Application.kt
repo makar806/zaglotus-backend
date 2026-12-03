@@ -20,17 +20,18 @@ import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
 import kotlinx.serialization.json.Json
 import ru.zaglotus.application.config.AppConfig
+import ru.zaglotus.application.config.appConfigFromEnvironment
 import ru.zaglotus.application.config.DatabaseFactory
-import ru.zaglotus.application.persistence.JdbcDeadlineRepository
-import ru.zaglotus.application.persistence.JdbcPetRepository
-import ru.zaglotus.application.persistence.JdbcUserRepository
+import ru.zaglotus.application.persistence.R2dbcDeadlineRepository
+import ru.zaglotus.application.persistence.R2dbcPetRepository
+import ru.zaglotus.application.persistence.R2dbcUserRepository
 import ru.zaglotus.application.security.BcryptPasswordHasher
 import ru.zaglotus.application.security.JwtTokenService
 import ru.zaglotus.application.service.AuthService
 import ru.zaglotus.application.service.DeadlineService
 import ru.zaglotus.application.service.PetService
-import ru.zaglotus.application.transaction.JdbcConnectionContext
-import ru.zaglotus.application.transaction.JdbcTransactionManager
+import ru.zaglotus.application.transaction.R2dbcConnectionContext
+import ru.zaglotus.application.transaction.R2dbcTransactionManager
 import ru.zaglotus.presentation.controller.authController
 import ru.zaglotus.presentation.controller.deadlineController
 import ru.zaglotus.presentation.controller.documentationController
@@ -42,16 +43,16 @@ import ru.zaglotus.presentation.error.configureErrorHandling
 fun main(args: Array<String>) = EngineMain.main(args)
 
 fun Application.module() {
-    configureZaglotus(AppConfig.fromEnvironment())
+    configureZaglotus(appConfigFromEnvironment())
 }
 
 fun Application.configureZaglotus(config: AppConfig) {
-    val dataSource = DatabaseFactory.create(config.database)
-    val connections = JdbcConnectionContext(dataSource)
-    val transactions = JdbcTransactionManager(dataSource, connections)
-    val users = JdbcUserRepository(connections)
-    val pets = JdbcPetRepository(connections)
-    val deadlines = JdbcDeadlineRepository(connections)
+    val pool = DatabaseFactory.create(config.database)
+    val connections = R2dbcConnectionContext(pool)
+    val transactions = R2dbcTransactionManager(connections)
+    val users = R2dbcUserRepository(connections)
+    val pets = R2dbcPetRepository(connections)
+    val deadlines = R2dbcDeadlineRepository(connections)
     val authService = AuthService(
         users,
         pets,
@@ -62,7 +63,7 @@ fun Application.configureZaglotus(config: AppConfig) {
     val petService = PetService(pets)
     val deadlineService = DeadlineService(deadlines, pets, transactions)
 
-    monitor.subscribe(ApplicationStopped) { dataSource.close() }
+    monitor.subscribe(ApplicationStopped) { pool.dispose() }
 
     install(ContentNegotiation) {
         json(Json { encodeDefaults = true; explicitNulls = false })

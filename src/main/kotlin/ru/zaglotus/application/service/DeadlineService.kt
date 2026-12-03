@@ -1,14 +1,15 @@
 package ru.zaglotus.application.service
 
 import org.slf4j.LoggerFactory
+import ru.zaglotus.application.persistence.R2dbcDeadlineRepository
+import ru.zaglotus.application.persistence.R2dbcPetRepository
 import ru.zaglotus.application.transaction.TransactionManager
 import ru.zaglotus.domain.exception.NotFoundException
 import ru.zaglotus.domain.model.Deadline
 import ru.zaglotus.domain.model.DeadlineStatus
 import ru.zaglotus.domain.model.Difficulty
 import ru.zaglotus.domain.model.Pet
-import ru.zaglotus.domain.repository.DeadlineRepository
-import ru.zaglotus.domain.repository.PetRepository
+import ru.zaglotus.domain.model.createDeadline
 import java.time.Clock
 import java.time.Instant
 import java.util.UUID
@@ -22,13 +23,13 @@ data class CompletionResult(
 )
 
 class DeadlineService(
-    private val deadlines: DeadlineRepository,
-    private val pets: PetRepository,
+    private val deadlines: R2dbcDeadlineRepository,
+    private val pets: R2dbcPetRepository,
     private val transactions: TransactionManager,
     private val clock: Clock = Clock.systemUTC()
 ) {
     fun create(userId: UUID, title: String, description: String?, dueAt: Instant, difficulty: Difficulty): Deadline {
-        val deadline = Deadline.create(UUID.randomUUID(), userId, title, description, dueAt, difficulty, clock.instant())
+        val deadline = createDeadline(UUID.randomUUID(), userId, title, description, dueAt, difficulty, clock.instant())
         val created = deadlines.create(deadline)
         deadlineLogger.info("Deadline created: deadlineId={}, userId={}, difficulty={}", created.id, userId, difficulty)
         return created
