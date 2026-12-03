@@ -1,49 +1,43 @@
 plugins {
-    kotlin("jvm") version "2.2.20"
-    kotlin("plugin.serialization") version "2.2.20"
-    id("io.ktor.plugin") version "3.6.0"
+    kotlin("jvm") version "2.2.20" apply false
+    kotlin("plugin.serialization") version "2.2.20" apply false
+    id("com.google.protobuf") version "0.9.4" apply false
+    id("org.jlleitschuh.gradle.ktlint") version "13.1.0"
 }
 
-group = "ru.zaglotus"
-version = "1.0.0"
-
-repositories {
-    mavenCentral()
+allprojects {
+    group = "ru.zaglotus"
+    version = "2.0.0"
+    repositories { mavenCentral() }
 }
 
-dependencies {
-    implementation("io.ktor:ktor-server-core")
-    implementation("io.ktor:ktor-server-netty")
-    implementation("io.ktor:ktor-server-content-negotiation")
-    implementation("io.ktor:ktor-serialization-kotlinx-json")
-    implementation("io.ktor:ktor-server-status-pages")
-    implementation("io.ktor:ktor-server-auth")
-    implementation("io.ktor:ktor-server-auth-jwt")
-    implementation("io.ktor:ktor-server-call-logging")
-    implementation("io.ktor:ktor-server-swagger")
-    implementation("org.postgresql:r2dbc-postgresql:1.0.9.RELEASE")
-    implementation("io.r2dbc:r2dbc-pool:1.0.2.RELEASE")
-    implementation("org.postgresql:postgresql:42.7.8")
-    implementation("org.flywaydb:flyway-core:13.0.0")
-    implementation("org.flywaydb:flyway-database-postgresql:13.0.0")
-    implementation("com.auth0:java-jwt:4.5.0")
-    implementation("at.favre.lib:bcrypt:0.10.2")
-    implementation("ch.qos.logback:logback-classic:1.5.20")
+subprojects {
+    apply(plugin = "org.jetbrains.kotlin.jvm")
+    apply(plugin = "org.jlleitschuh.gradle.ktlint")
 
-    testImplementation(kotlin("test"))
-    testImplementation("io.ktor:ktor-server-test-host")
-    testImplementation("org.junit.jupiter:junit-jupiter:5.13.4")
-    testImplementation("org.testcontainers:postgresql:1.21.4")
+    configure<org.jetbrains.kotlin.gradle.dsl.KotlinJvmProjectExtension> {
+        jvmToolchain(21)
+    }
+    configure<org.jlleitschuh.gradle.ktlint.KtlintExtension> {
+        filter { exclude { it.file.path.contains("/build/") } }
+    }
+    tasks.withType<Test>().configureEach {
+        useJUnitPlatform()
+        maxParallelForks = 1
+        testLogging { events("passed", "skipped", "failed") }
+    }
+    dependencies {
+        "testImplementation"(kotlin("test"))
+        "testImplementation"("org.junit.jupiter:junit-jupiter:5.13.4")
+        "testRuntimeOnly"("org.junit.platform:junit-platform-launcher")
+    }
 }
 
-application {
-    mainClass.set("ru.zaglotus.presentation.ApplicationKt")
+tasks.register("check") {
+    dependsOn(subprojects.map { "${it.path}:check" }, "ktlintCheck")
 }
 
-kotlin {
-    jvmToolchain(21)
-}
-
-tasks.test {
-    useJUnitPlatform()
+tasks.register<Exec>("composeUp") {
+    group = "application"
+    commandLine("docker", "compose", "up", "--build", "-d")
 }

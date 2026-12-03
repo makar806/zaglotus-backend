@@ -1,0 +1,294 @@
+openapi: 3.0.3
+info:
+  title: Заглотус — микросервисы
+  version: 2.0.0
+  description: >-
+    REST-шлюз. Внутренние вызовы используют gRPC, создание питомца и начисление наград выполняются через Kafka.
+    Регистрация возвращает petStatus=PENDING. GET /api/v1/pet временно возвращает 404 до обработки события.
+    Закрытие дедлайна возвращает 202. Для проверки награды используйте GET /api/v1/deadlines/{id}/reward.
+    При недоступности сервиса возвращается 503, при превышении таймаута — 504.
+servers:
+  - url: /
+tags:
+  - name: System
+  - name: Auth
+  - name: Pet
+  - name: Deadlines
+paths:
+  /health:
+    get:
+      tags: [System]
+      summary: Жив ли шлюз
+      responses:
+        '200': {description: Шлюз работает}
+  /ready:
+    get:
+      tags: [System]
+      summary: Доступны ли gRPC-сервисы и их БД
+      responses:
+        '200': {description: Сервисы готовы}
+        '503': {$ref: '#/components/responses/Unavailable'}
+        '504': {$ref: '#/components/responses/Timeout'}
+  /api/v1/auth/register:
+    post:
+      tags: [Auth]
+      summary: Создать пользователя и поставить создание питомца в очередь
+      parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RegisterRequest'}
+      responses:
+        '201':
+          description: Пользователь создан, питомец создаётся асинхронно
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AuthResponse'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/v1/auth/login:
+    post:
+      tags: [Auth]
+      summary: Войти
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/LoginRequest'}
+      responses:
+        '200':
+          description: Вход выполнен
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AuthResponse'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/v1/me:
+    get:
+      tags: [Auth]
+      summary: Профиль
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Профиль пользователя
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ProfileResponse'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/v1/dashboard:
+    get:
+      tags: [System]
+      summary: Профиль, питомец и дедлайны с параллельной загрузкой через gRPC
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Данные главного экрана
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user: {$ref: '#/components/schemas/ProfileResponse'}
+                  pet: {$ref: '#/components/schemas/PetResponse'}
+                  deadlines: {type: array, items: {$ref: '#/components/schemas/DeadlineResponse'}}
+        default: {$ref: '#/components/responses/Error'}
+  /api/v1/pet:
+    get:
+      tags: [Pet]
+      summary: Состояние питомца
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Питомец
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PetResponse'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/v1/deadlines:
+    get:
+      tags: [Deadlines]
+      summary: Список дедлайнов
+      security: [{bearerAuth: []}]
+      parameters:
+        - name: status
+          in: query
+          schema: {type: string, enum: [OPEN, COMPLETED]}
+      responses:
+        '200':
+          description: Список
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/DeadlineResponse'}}
+        default: {$ref: '#/components/responses/Error'}
+    post:
+      tags: [Deadlines]
+      summary: Создать дедлайн
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
+      requestBody: {$ref: '#/components/requestBodies/Deadline'}
+      responses:
+        '201': {$ref: '#/components/responses/Deadline'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/v1/deadlines/{id}:
+    parameters: [{$ref: '#/components/parameters/DeadlineId'}]
+    get:
+      tags: [Deadlines]
+      summary: Один дедлайн
+      security: [{bearerAuth: []}]
+      responses:
+        '200': {$ref: '#/components/responses/Deadline'}
+        default: {$ref: '#/components/responses/Error'}
+    put:
+      tags: [Deadlines]
+      summary: Изменить открытый дедлайн
+      security: [{bearerAuth: []}]
+      requestBody: {$ref: '#/components/requestBodies/Deadline'}
+      responses:
+        '200': {$ref: '#/components/responses/Deadline'}
+        default: {$ref: '#/components/responses/Error'}
+    delete:
+      tags: [Deadlines]
+      summary: Удалить открытый дедлайн
+      security: [{bearerAuth: []}]
+      responses:
+        '204': {description: Удалён}
+        default: {$ref: '#/components/responses/Error'}
+  /api/v1/deadlines/{id}/complete:
+    parameters: [{$ref: '#/components/parameters/DeadlineId'}]
+    post:
+      tags: [Deadlines]
+      summary: Закрыть дедлайн и поставить награду в очередь
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
+      responses:
+        '202':
+          description: Дедлайн закрыт. Награда будет начислена через Kafka. Повтор с тем же ключом безопасен.
+          headers:
+            Location: {schema: {type: string}, description: URL проверки награды}
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  deadline: {$ref: '#/components/schemas/DeadlineResponse'}
+                  rewardStatus: {type: string, enum: [PENDING]}
+        default: {$ref: '#/components/responses/Error'}
+  /api/v1/deadlines/{id}/reward:
+    parameters: [{$ref: '#/components/parameters/DeadlineId'}]
+    get:
+      tags: [Pet]
+      summary: Статус награды за дедлайн
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Статус награды
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  deadlineId: {type: string, format: uuid}
+                  status: {type: string, enum: [NOT_REQUESTED, PENDING, APPLIED]}
+                  gainedExperience: {type: integer, minimum: 0}
+        default: {$ref: '#/components/responses/Error'}
+components:
+  securitySchemes:
+    bearerAuth: {type: http, scheme: bearer, bearerFormat: JWT}
+  parameters:
+    DeadlineId:
+      name: id
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: UUID операции. При повторе запроса используйте прежний ключ. Если ключ не передан, сервер создаст его и вернёт в заголовке.
+      schema: {type: string, format: uuid}
+  requestBodies:
+    Deadline:
+      required: true
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/DeadlineRequest'}
+  responses:
+    Deadline:
+      description: Дедлайн
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/DeadlineResponse'}
+    Error:
+      description: Ошибка. 400 — валидация, 401 — авторизация, 404 — не найдено, 409 — конфликт, 500 — ошибка сервера, 503 — сервис недоступен, 504 — таймаут.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ErrorResponse'}
+    Unavailable:
+      description: Один из сервисов недоступен
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ErrorResponse'}
+    Timeout:
+      description: Истёк таймаут вызова сервиса
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ErrorResponse'}
+  schemas:
+    RegisterRequest:
+      type: object
+      required: [name, email, password, petName]
+      properties:
+        name: {type: string, minLength: 2, maxLength: 50, example: Иван}
+        email: {type: string, format: email, example: ivan@example.com}
+        password: {type: string, format: password, minLength: 8, description: Не более 72 байтов UTF-8, example: password123}
+        petName: {type: string, minLength: 2, maxLength: 30, example: Жора}
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email: {type: string, format: email}
+        password: {type: string, format: password}
+    AuthResponse:
+      type: object
+      properties:
+        userId: {type: string, format: uuid}
+        name: {type: string}
+        token: {type: string}
+        petStatus: {type: string, nullable: true, enum: [PENDING], description: Возвращается при регистрации}
+    ProfileResponse:
+      type: object
+      properties:
+        userId: {type: string, format: uuid}
+        name: {type: string}
+        email: {type: string, format: email}
+    DeadlineRequest:
+      type: object
+      required: [title, dueAt, difficulty]
+      properties:
+        title: {type: string, minLength: 2, maxLength: 120, example: Сдать лабораторную}
+        description: {type: string, nullable: true, maxLength: 1000}
+        dueAt: {type: string, format: date-time, example: '2035-12-03T20:00:00Z'}
+        difficulty: {type: string, enum: [EASY, MEDIUM, HARD]}
+    DeadlineResponse:
+      type: object
+      properties:
+        id: {type: string, format: uuid}
+        title: {type: string}
+        description: {type: string, nullable: true}
+        dueAt: {type: string, format: date-time}
+        difficulty: {type: string, enum: [EASY, MEDIUM, HARD]}
+        status: {type: string, enum: [OPEN, COMPLETED]}
+        createdAt: {type: string, format: date-time}
+        completedAt: {type: string, format: date-time, nullable: true}
+    PetResponse:
+      type: object
+      properties:
+        name: {type: string}
+        experience: {type: integer, minimum: 0}
+        meals: {type: integer, minimum: 0}
+        level: {type: integer, minimum: 1}
+    ErrorResponse:
+      type: object
+      required: [code, message]
+      properties:
+        code: {type: string}
+        message: {type: string}
