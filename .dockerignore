@@ -1,6 +1,10 @@
-.gradle
-.kotlin
-build
+**/.gradle
+**/.kotlin
+**/build
 .idea
 .git
-.env
+.env*
+!.env.example
+.superpowers
+.agents
+.codex

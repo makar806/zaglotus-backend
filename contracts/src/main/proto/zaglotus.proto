@@ -1,0 +1,71 @@
+syntax = "proto3";
+
+package zaglotus.v1;
+
+option java_package = "ru.zaglotus.contracts";
+option java_multiple_files = true;
+
+message Empty {}
+message UserId { string user_id = 1; }
+message ResourceId { string user_id = 1; string id = 2; }
+
+service Health { rpc Check(Empty) returns (Empty); }
+
+service Accounts {
+  rpc Register(RegisterCommand) returns (AuthResult);
+  rpc Login(LoginCommand) returns (AuthResult);
+  rpc Profile(UserId) returns (UserProfile);
+}
+
+message RegisterCommand {
+  string name = 1;
+  string email = 2;
+  string password = 3;
+  string pet_name = 4;
+  string request_id = 5;
+}
+message LoginCommand { string email = 1; string password = 2; }
+message AuthResult { string user_id = 1; string name = 2; string token = 3; }
+message UserProfile { string user_id = 1; string name = 2; string email = 3; }
+
+service Pets {
+  rpc Get(UserId) returns (PetView);
+  rpc Reward(ResourceId) returns (RewardView);
+}
+message PetView {
+  string name = 1;
+  int32 experience = 2;
+  int32 meals = 3;
+  int32 level = 4;
+}
+message RewardView { string deadline_id = 1; string status = 2; int32 gained_experience = 3; }
+
+service Deadlines {
+  rpc Create(DeadlineCommand) returns (DeadlineView);
+  rpc Get(ResourceId) returns (DeadlineView);
+  rpc List(ListCommand) returns (DeadlineList);
+  rpc Update(DeadlineCommand) returns (DeadlineView);
+  rpc Delete(ResourceId) returns (Empty);
+  rpc Complete(CompleteCommand) returns (DeadlineView);
+}
+message DeadlineCommand {
+  string user_id = 1;
+  string id = 2;
+  string title = 3;
+  optional string description = 4;
+  string due_at = 5;
+  string difficulty = 6;
+}
+message CompleteCommand { string user_id = 1; string id = 2; string request_id = 3; }
+message ListCommand { string user_id = 1; optional string status = 2; }
+message DeadlineList { repeated DeadlineView deadlines = 1; }
+message DeadlineView {
+  string id = 1;
+  string title = 2;
+  optional string description = 3;
+  string due_at = 4;
+  string difficulty = 5;
+  string status = 6;
+  string created_at = 7;
+  optional string completed_at = 8;
+}

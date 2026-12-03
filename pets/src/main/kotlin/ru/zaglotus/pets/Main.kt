@@ -1,0 +1,14 @@
+package ru.zaglotus.pets
+
+import kotlinx.coroutines.runBlocking
+import ru.zaglotus.pets.application.PetService
+import ru.zaglotus.pets.presentation.PetGrpc
+import ru.zaglotus.platform.*
+
+fun main() = runBlocking {
+    val database = openDatabase(databaseConfig(), "db/pets")
+    val service = PetService(database)
+    val server =
+        grpcServer(System.getenv("GRPC_PORT")?.toInt() ?: 9090, requiredEnv("SERVICE_SECRET"), PetGrpc(service), DatabaseHealth(database))
+    serve(server, database, listOf(EventConsumer(requiredEnv("KAFKA_BOOTSTRAP_SERVERS"), "pets-v1", service::handle)))
+}

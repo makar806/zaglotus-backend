@@ -1,36 +1,151 @@
-services:
-  postgres:
-    image: postgres:17-alpine
-    ports:
-      - "5433:5432"
-    environment:
-      POSTGRES_DB: ${ZAGLOTUS_POSTGRES_DB}
-      POSTGRES_USER: ${ZAGLOTUS_POSTGRES_USER}
-      POSTGRES_PASSWORD: ${ZAGLOTUS_POSTGRES_PASSWORD}
-    volumes:
-      - postgres_data_v3:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${ZAGLOTUS_POSTGRES_USER} -d ${ZAGLOTUS_POSTGRES_DB}"]
-      interval: 5s
-      timeout: 3s
-      retries: 10
+name: zaglotus-labs23
 
-  app:
-    build: .
+x-database: &database
+  image: postgres:17-alpine
+  environment:
+    POSTGRES_DB: zaglotus
+    POSTGRES_USER: zaglotus
+    POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local-development-db-password}
+  healthcheck:
+    test: [CMD-SHELL, "pg_isready -U zaglotus -d zaglotus"]
+    interval: 3s
+    timeout: 2s
+    retries: 20
+  mem_limit: 192m
+  restart: unless-stopped
+  networks: [backend]
+
+x-service: &service
+  environment: &service-env
+    DB_USER: zaglotus
+    DB_PASSWORD: ${POSTGRES_PASSWORD:-local-development-db-password}
+    SERVICE_SECRET: ${SERVICE_SECRET:-local-development-only-service-secret-at-least-32-characters}
+    KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+  healthcheck:
+    test: [CMD, java, -cp, "/app/lib/*", ru.zaglotus.platform.ProbeKt]
+    interval: 10s
+    timeout: 5s
+    start_period: 30s
+    retries: 10
+  stop_grace_period: 35s
+  mem_limit: 384m
+  restart: unless-stopped
+  networks: [backend]
+
+services:
+  kafka-init:
+    image: alpine:3.20
+    command: [chown, "1000:1000", /var/lib/kafka/data]
+    volumes: [kafka_data:/var/lib/kafka/data]
+    networks: [backend]
+
+  accounts-db:
+    <<: *database
+    volumes: [accounts_data:/var/lib/postgresql/data]
+  deadlines-db:
+    <<: *database
+    volumes: [deadlines_data:/var/lib/postgresql/data]
+  pets-db:
+    <<: *database
+    volumes: [pets_data:/var/lib/postgresql/data]
+
+  kafka:
+    image: apache/kafka-native:4.0.0
     environment:
-      PORT: 8080
-      DB_URL: jdbc:postgresql://postgres:5432/${ZAGLOTUS_POSTGRES_DB}
-      DB_USER: ${ZAGLOTUS_POSTGRES_USER}
-      DB_PASSWORD: ${ZAGLOTUS_POSTGRES_PASSWORD}
-      JWT_SECRET: ${JWT_SECRET}
-      JWT_ISSUER: zaglotus
-      JWT_AUDIENCE: zaglotus-users
-      JWT_REALM: zaglotus-api
-    ports:
-      - "8080:8080"
+      CLUSTER_ID: MkU3OEVBNTcwNTJENDM2Qk
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_LOG_RETENTION_HOURS: 168
+    volumes: [kafka_data:/var/lib/kafka/data]
     depends_on:
-      postgres:
-        condition: service_healthy
+      kafka-init: {condition: service_completed_successfully}
+    healthcheck:
+      test: [CMD, /bin/bash, -c, "</dev/tcp/localhost/9092"]
+      interval: 3s
+      timeout: 2s
+      retries: 20
+    stop_grace_period: 30s
+    mem_limit: 512m
+    restart: unless-stopped
+    networks: [backend]
+
+  accounts:
+    <<: *service
+    build:
+      context: .
+      dockerfile: accounts/Dockerfile
+    environment:
+      <<: *service-env
+      DB_URL: jdbc:postgresql://accounts-db:5432/zaglotus
+      JWT_SECRET: ${JWT_SECRET:-local-development-only-jwt-secret-at-least-32-characters}
+    depends_on:
+      accounts-db: {condition: service_healthy}
+
+  pets:
+    <<: *service
+    build:
+      context: .
+      dockerfile: pets/Dockerfile
+    environment:
+      <<: *service-env
+      DB_URL: jdbc:postgresql://pets-db:5432/zaglotus
+    depends_on:
+      pets-db: {condition: service_healthy}
+
+  deadlines:
+    <<: *service
+    build:
+      context: .
+      dockerfile: deadlines/Dockerfile
+    environment:
+      <<: *service-env
+      DB_URL: jdbc:postgresql://deadlines-db:5432/zaglotus
+      PETS_TARGET: pets:9090
+    depends_on:
+      deadlines-db: {condition: service_healthy}
+
+  gateway:
+    build:
+      context: .
+      dockerfile: gateway/Dockerfile
+    environment:
+      ACCOUNTS_TARGET: accounts:9090
+      DEADLINES_TARGET: deadlines:9090
+      PETS_TARGET: pets:9090
+      SERVICE_SECRET: ${SERVICE_SECRET:-local-development-only-service-secret-at-least-32-characters}
+      JWT_SECRET: ${JWT_SECRET:-local-development-only-jwt-secret-at-least-32-characters}
+    ports: ["${GATEWAY_PORT:-8081}:8080"]
+    depends_on:
+      accounts: {condition: service_healthy}
+      deadlines: {condition: service_healthy}
+      pets: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, http://127.0.0.1:8080/ready]
+      interval: 10s
+      timeout: 5s
+      start_period: 20s
+      retries: 10
+    stop_grace_period: 30s
+    mem_limit: 384m
+    restart: unless-stopped
+    networks: [backend]
 
 volumes:
-  postgres_data_v3:
+  accounts_data:
+  deadlines_data:
+  pets_data:
+  kafka_data:
+
+networks:
+  backend:
