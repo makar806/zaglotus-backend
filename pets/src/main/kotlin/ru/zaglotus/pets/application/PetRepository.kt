@@ -1,18 +1,18 @@
 package ru.zaglotus.pets.application
 
 import ru.zaglotus.pets.domain.Pet
-import ru.zaglotus.platform.*
 import java.util.UUID
 
-class PetRepository {
-    suspend fun get(session: SqlSession, userId: UUID, lock: Boolean = false): Pet? {
-        val suffix = if (lock) " FOR UPDATE" else ""
-        return session.query("SELECT * FROM pets WHERE user_id = $1$suffix", userId) {
-            Pet(it.uuid("user_id"), it.string("name"), it.int("experience"), it.int("meals"))
-        }.firstOrNull()
-    }
+interface PetRepository {
+    suspend fun get(userId: UUID, lock: Boolean = false): Pet?
+    suspend fun save(pet: Pet)
+    suspend fun reward(userId: UUID, deadlineId: UUID): Int?
+    suspend fun recordEvent(eventId: UUID): Boolean
+    suspend fun create(userId: UUID, name: String)
+    suspend fun recordReward(userId: UUID, deadlineId: UUID, reward: Int): Boolean
+}
 
-    suspend fun save(session: SqlSession, pet: Pet) {
-        session.update("UPDATE pets SET experience = $1, meals = $2 WHERE user_id = $3", pet.experience, pet.meals, pet.userId)
-    }
+interface PetStorage {
+    suspend fun <T> read(block: suspend PetRepository.() -> T): T
+    suspend fun <T> transaction(block: suspend PetRepository.() -> T): T
 }

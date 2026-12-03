@@ -4,12 +4,15 @@ import kotlinx.coroutines.runBlocking
 import org.testcontainers.containers.PostgreSQLContainer
 import org.testcontainers.kafka.KafkaContainer
 import ru.zaglotus.accounts.application.AccountService
+import ru.zaglotus.accounts.application.R2dbcAccountStorage
 import ru.zaglotus.accounts.presentation.AccountGrpc
 import ru.zaglotus.deadlines.application.DeadlineService
 import ru.zaglotus.deadlines.application.PetClient
+import ru.zaglotus.deadlines.application.R2dbcDeadlineStorage
 import ru.zaglotus.deadlines.presentation.DeadlineGrpc
 import ru.zaglotus.gateway.application.ServiceClients
 import ru.zaglotus.pets.application.PetService
+import ru.zaglotus.pets.application.R2dbcPetStorage
 import ru.zaglotus.pets.presentation.PetGrpc
 import ru.zaglotus.platform.*
 import java.util.concurrent.TimeUnit
@@ -25,12 +28,17 @@ class TestEnvironment {
     val accountsDb = database("accounts")
     val deadlinesDb = database("deadlines")
     val petsDb = database("pets")
-    val petService = PetService(petsDb)
+    val petService = PetService(R2dbcPetStorage(petsDb))
     private val petServer = AtomicReference(grpcServer(0, secret, PetGrpc(petService), DatabaseHealth(petsDb)).start())
     private val petPort = petServer.get().port
     private val petChannel = serviceChannel("localhost:$petPort", secret)
-    private val accountServer = grpcServer(0, secret, AccountGrpc(AccountService(accountsDb, jwt)), DatabaseHealth(accountsDb)).start()
-    private val deadlineService = DeadlineService(deadlinesDb, PetClient(petChannel))
+    private val accountServer = grpcServer(
+        0,
+        secret,
+        AccountGrpc(AccountService(R2dbcAccountStorage(accountsDb), jwt)),
+        DatabaseHealth(accountsDb),
+    ).start()
+    private val deadlineService = DeadlineService(R2dbcDeadlineStorage(deadlinesDb), PetClient(petChannel))
     private val deadlineServer = grpcServer(0, secret, DeadlineGrpc(deadlineService), DatabaseHealth(deadlinesDb)).start()
     private val channels = listOf(
         serviceChannel("localhost:${accountServer.port}", secret),
