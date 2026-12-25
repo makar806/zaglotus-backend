@@ -14,6 +14,7 @@ service Health { rpc Check(Empty) returns (Empty); }
 service Accounts {
   rpc Register(RegisterCommand) returns (AuthResult);
   rpc Login(LoginCommand) returns (AuthResult);
+  rpc ChangePassword(ChangePasswordCommand) returns (Empty);
   rpc Profile(UserId) returns (UserProfile);
 }
 
@@ -25,18 +26,46 @@ message RegisterCommand {
   string request_id = 5;
 }
 message LoginCommand { string email = 1; string password = 2; }
+message ChangePasswordCommand {
+  string user_id = 1;
+  string current_password = 2;
+  string new_password = 3;
+}
 message AuthResult { string user_id = 1; string name = 2; string token = 3; }
 message UserProfile { string user_id = 1; string name = 2; string email = 3; }
 
 service Pets {
   rpc Get(UserId) returns (PetView);
+  rpc ResetDaily(UserId) returns (Empty);
+  rpc ResetLevel(UserId) returns (Empty);
+  rpc Season(UserId) returns (SeasonView);
+  rpc AcknowledgeSeason(ResourceId) returns (Empty);
+  rpc EndSeason(ResourceId) returns (Empty);
+  rpc Leaderboard(UserId) returns (PetLeaderboard);
   rpc Reward(ResourceId) returns (RewardView);
 }
+message RankedPet { PetView pet = 1; bool is_me = 2; int32 season_xp = 3; }
+message SeasonView {
+  string starts_at = 1;
+  string ends_at = 2;
+  int32 xp = 3;
+  repeated FinishedSeason pending = 4;
+}
+message FinishedSeason {
+  string id = 1;
+  string starts_at = 2;
+  string ends_at = 3;
+  repeated string deadline_ids = 4;
+  int32 xp = 5;
+}
+message PetLeaderboard { repeated RankedPet entries = 1; }
 message PetView {
   string name = 1;
   int32 experience = 2;
   int32 meals = 3;
   int32 level = 4;
+  int32 daily_xp = 5;
+  bool debug_resets_enabled = 6;
 }
 message RewardView { string deadline_id = 1; string status = 2; int32 gained_experience = 3; }
 

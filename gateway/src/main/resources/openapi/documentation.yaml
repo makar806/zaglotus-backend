@@ -62,6 +62,47 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/AuthResponse'}
         default: {$ref: '#/components/responses/Error'}
+  /api/v1/auth/change-password:
+    post:
+      tags: [Auth]
+      summary: Изменить пароль текущего пользователя
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [currentPassword, newPassword]
+              properties:
+                currentPassword: {type: string, format: password, minLength: 8}
+                newPassword: {type: string, format: password, minLength: 8}
+      responses:
+        '204': {description: Пароль изменён}
+        default: {$ref: '#/components/responses/Error'}
+  /api/v1/leaderboard:
+    get:
+      tags: [Pet]
+      summary: Питомцы по убыванию опыта текущего сезона, затем по имени
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Отсортированный рейтинг с отметкой текущего питомца
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required: [name, level, experience, meals, isMe, seasonXp]
+                  properties:
+                    name: {type: string}
+                    level: {type: integer}
+                    experience: {type: integer, description: Суммарный опыт питомца}
+                    seasonXp: {type: integer, minimum: 0, description: Опыт в текущем месяце Кирова}
+                    meals: {type: integer}
+                    isMe: {type: boolean}
+        default: {$ref: '#/components/responses/Error'}
   /api/v1/me:
     get:
       tags: [Auth]
@@ -87,9 +128,55 @@ paths:
               schema:
                 type: object
                 properties:
+                  season: {$ref: '#/components/schemas/Season'}
+                  debugResetsEnabled: {type: boolean, default: false, description: Сбросы разрешены в обоих сервисах}
                   user: {$ref: '#/components/schemas/ProfileResponse'}
                   pet: {$ref: '#/components/schemas/PetResponse'}
                   deadlines: {type: array, items: {$ref: '#/components/schemas/DeadlineResponse'}}
+        default: {$ref: '#/components/responses/Error'}
+  /api/v1/seasons/{id}/ack:
+    post:
+      tags: [Pet]
+      summary: Подтвердить просмотр итогов своего сезона
+      security: [{bearerAuth: []}]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        '204': {description: Итоги отмечены просмотренными. Повтор безопасен.}
+        '404': {description: Нет такого завершённого сезона текущего пользователя}
+        default: {$ref: '#/components/responses/Error'}
+  /api/v1/debug/end-season:
+    post:
+      tags: [Pet]
+      summary: Досрочно завершить только свой сезон в режиме отладки
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
+      responses:
+        '204': {description: Открыт новый сезон до ближайшего первого числа по Кирову}
+        '404': {description: Отладка недоступна или питомец не найден}
+        default: {$ref: '#/components/responses/Error'}
+  /api/v1/debug/reset-daily:
+    post:
+      tags: [Pet]
+      summary: Локальная отладка, сброс дневного лимита текущего питомца
+      description: Доступно только при включённом ZAGLOTUS_DEBUG_RESETS на gateway и pets.
+      security: [{bearerAuth: []}]
+      responses:
+        '204': {description: Дневной счётчик обнулён. История наград и суммарный опыт сохранены.}
+        '404': {description: Отладка отключена или питомец не найден}
+        default: {$ref: '#/components/responses/Error'}
+  /api/v1/debug/reset-level:
+    post:
+      tags: [Pet]
+      summary: Локальная отладка, сброс суммарного опыта текущего питомца
+      description: Доступно только при включённом ZAGLOTUS_DEBUG_RESETS на gateway и pets.
+      security: [{bearerAuth: []}]
+      responses:
+        '204': {description: Первый уровень и нулевой опыт. Счётчики дня и кормлений сохранены.}
+        '404': {description: Отладка отключена или питомец не найден}
         default: {$ref: '#/components/responses/Error'}
   /api/v1/pet:
     get:
@@ -139,7 +226,8 @@ paths:
         default: {$ref: '#/components/responses/Error'}
     put:
       tags: [Deadlines]
-      summary: Изменить открытый дедлайн
+      summary: Изменить открытый дедлайн до наступления срока
+      description: После наступления срока сервер возвращает 409.
       security: [{bearerAuth: []}]
       requestBody: {$ref: '#/components/requestBodies/Deadline'}
       responses:
@@ -147,7 +235,8 @@ paths:
         default: {$ref: '#/components/responses/Error'}
     delete:
       tags: [Deadlines]
-      summary: Удалить открытый дедлайн
+      summary: Удалить открытый дедлайн до наступления срока
+      description: После наступления срока сервер возвращает 409.
       security: [{bearerAuth: []}]
       responses:
         '204': {description: Удалён}
@@ -188,7 +277,11 @@ paths:
                 properties:
                   deadlineId: {type: string, format: uuid}
                   status: {type: string, enum: [NOT_REQUESTED, PENDING, APPLIED]}
-                  gainedExperience: {type: integer, minimum: 0}
+                  gainedExperience:
+                    type: integer
+                    minimum: -100
+                    maximum: 100
+                    description: Изменение опыта. Закрытие в момент срока или позже списывает до 20, 50 или 100 XP в зависимости от сложности. Штраф ограничен текущим опытом и не меняет дневной счётчик.
         default: {$ref: '#/components/responses/Error'}
 components:
   securitySchemes:
@@ -233,6 +326,27 @@ components:
         application/json:
           schema: {$ref: '#/components/schemas/ErrorResponse'}
   schemas:
+    Season:
+      type: object
+      required: [startsAt, endsAt, xp, pending]
+      properties:
+        startsAt: {type: string, format: date-time, description: Начало сезона включительно в UTC}
+        endsAt: {type: string, format: date-time, description: Конец сезона не включается в него. Время в UTC.}
+        xp: {type: integer, minimum: 0}
+        pending:
+          type: array
+          description: Неподтверждённые итоги от старых к новым
+          items:
+            type: object
+            required: [id, startsAt, endsAt, xp, deadlineIds]
+            properties:
+              id: {type: string, format: uuid}
+              startsAt: {type: string, format: date-time}
+              endsAt: {type: string, format: date-time}
+              xp: {type: integer, minimum: 0}
+              deadlineIds:
+                type: array
+                items: {type: string, format: uuid}
     RegisterRequest:
       type: object
       required: [name, email, password, petName]
@@ -286,6 +400,11 @@ components:
         experience: {type: integer, minimum: 0}
         meals: {type: integer, minimum: 0}
         level: {type: integer, minimum: 1}
+        dailyXp:
+          type: integer
+          minimum: 0
+          maximum: 200
+          description: Использованная часть суточного лимита XP с 00:00 UTC
     ErrorResponse:
       type: object
       required: [code, message]

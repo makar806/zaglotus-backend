@@ -15,7 +15,7 @@ import ru.zaglotus.gateway.application.ServiceClients
 import ru.zaglotus.platform.uuid
 import java.util.UUID
 
-fun Route.api(clients: ServiceClients) {
+fun Route.api(clients: ServiceClients, debugResetsEnabled: Boolean = false) {
     get("/health") { call.respond(HealthResponse("ok")) }
     get("/ready") {
         clients.ready()
@@ -42,22 +42,63 @@ fun Route.api(clients: ServiceClients) {
     }
     authenticate("jwt") {
         route("/api/v1") {
+            post("/auth/change-password") {
+                val body = call.receive<ChangePasswordRequest>()
+                val command = ChangePasswordCommand.newBuilder()
+                    .setUserId(call.userId().userId)
+                    .setCurrentPassword(body.currentPassword)
+                    .setNewPassword(body.newPassword)
+                    .build()
+                clients.changePassword(command)
+                call.respond(HttpStatusCode.NoContent)
+            }
             get("/me") {
                 val user = clients.profile(call.userId())
                 call.respond(ProfileResponse(user.userId, user.name, user.email))
             }
+            post("/seasons/{id}/ack") {
+                clients.acknowledgeSeason(call.resourceId())
+                call.respond(HttpStatusCode.NoContent)
+            }
+            if (debugResetsEnabled) {
+                post("/debug/end-season") {
+                    val request = ResourceId.newBuilder()
+                        .setUserId(call.userId().userId).setId(call.idempotencyKey().toString()).build()
+                    clients.endSeason(request)
+                    call.respond(HttpStatusCode.NoContent)
+                }
+                post("/debug/reset-daily") {
+                    clients.resetDaily(call.userId())
+                    call.respond(HttpStatusCode.NoContent)
+                }
+                post("/debug/reset-level") {
+                    clients.resetLevel(call.userId())
+                    call.respond(HttpStatusCode.NoContent)
+                }
+            }
             get("/pet") { call.respond(clients.pet(call.userId()).toResponse()) }
+            get("/leaderboard") {
+                val entries = clients.leaderboard(call.userId()).entriesList.map { entry ->
+                    val pet = entry.pet
+                    RankedPetResponse(pet.name, pet.experience, pet.level, pet.meals, entry.isMe, entry.seasonXp)
+                }
+                call.respond(entries)
+            }
             get("/dashboard") {
                 val userId = call.userId()
                 val result = coroutineScope {
                     val user = async { clients.profile(userId) }
                     val pet = async { clients.pet(userId) }
+                    val season = async { clients.season(userId) }
                     val deadlines = async { clients.list(ListCommand.newBuilder().setUserId(userId.userId).build()) }
                     val profile = user.await()
+                    val companion = pet.await()
                     DashboardResponse(
                         ProfileResponse(profile.userId, profile.name, profile.email),
-                        pet.await().toResponse(),
+                        companion.toResponse(),
                         deadlines.await().deadlinesList.map { it.toResponse() },
+                        debugResetsEnabled && companion.debugResetsEnabled,
+                        season.await().toResponse(),
                     )
                 }
                 call.respond(result)

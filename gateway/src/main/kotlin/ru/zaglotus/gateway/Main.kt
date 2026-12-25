@@ -10,7 +10,7 @@ fun main() {
     val channels = listOf("ACCOUNTS_TARGET", "DEADLINES_TARGET", "PETS_TARGET").map { serviceChannel(requiredEnv(it), secret) }
     val clients = ServiceClients(channels[0], channels[1], channels[2])
     val engine = embeddedServer(Netty, port = System.getenv("PORT")?.toInt() ?: 8080, host = "0.0.0.0") {
-        gateway(clients, jwtConfig())
+        gateway(clients, jwtConfig(), debugResetsEnabled = System.getenv("ZAGLOTUS_DEBUG_RESETS") == "true")
     }
     Runtime.getRuntime().addShutdownHook(
         Thread {

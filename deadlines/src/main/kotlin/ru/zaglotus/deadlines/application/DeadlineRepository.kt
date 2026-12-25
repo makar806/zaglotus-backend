@@ -5,6 +5,7 @@ import ru.zaglotus.deadlines.domain.DeadlineStatus
 import java.util.UUID
 
 interface DeadlineRepository {
+    suspend fun lockFeeding(userId: UUID): UUID?
     suspend fun find(userId: UUID, id: UUID, lock: Boolean = false): Deadline?
     suspend fun create(deadline: Deadline): Boolean
     suspend fun list(userId: UUID, status: DeadlineStatus?): List<Deadline>

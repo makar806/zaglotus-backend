@@ -24,7 +24,7 @@ class AccountService(private val storage: AccountStorage, private val jwt: JwtCo
         validatePassword(password)
         val existing = storage.read { findByRequest(requestId) }
         if (existing != null) return replay(existing, normalizedName, normalizedEmail, password, normalizedPetName)
-        val hash = withContext(Dispatchers.Default) { BCrypt.withDefaults().hashToString(12, password.toCharArray()) }
+        val hash = hashPassword(password)
         val user = User(UUID.randomUUID(), normalizedName, normalizedEmail, hash, normalizedPetName)
         try {
             storage.transaction {
@@ -48,6 +48,22 @@ class AccountService(private val storage: AccountStorage, private val jwt: JwtCo
     }
 
     suspend fun profile(userId: UUID): User = storage.read { findById(userId) } ?: throw MissingError("Пользователь не найден")
+
+    suspend fun changePassword(userId: UUID, currentPassword: String, newPassword: String) {
+        validatePassword(currentPassword)
+        validatePassword(newPassword)
+        val user = profile(userId)
+        if (!verify(currentPassword, user.passwordHash)) throw ValidationError("Неверный текущий пароль")
+        if (newPassword == currentPassword) throw ValidationError("Новый пароль должен отличаться от текущего")
+        // Keep BCrypt outside the transaction and prevent concurrent changes from overwriting one another.
+        val newHash = hashPassword(newPassword)
+        val changed = storage.transaction { replacePasswordHash(userId, user.passwordHash, newHash) }
+        if (!changed) throw ConflictError("Пароль уже изменён. Проверьте текущий пароль")
+    }
+
+    private suspend fun hashPassword(password: String): String = withContext(Dispatchers.Default) {
+        BCrypt.withDefaults().hashToString(12, password.toCharArray())
+    }
 
     private suspend fun replay(user: User, name: String, email: String, password: String, petName: String): LoginResult {
         if (user.name != name || user.email != email || user.petName != petName || !verify(password, user.passwordHash)) {

@@ -1,0 +1,5 @@
+set -eu
+mkdir -p frames
+bash compile
+OMP_NUM_THREADS=5 ./animate 4 0 199 1
+node pack.js ../../src/pet --season

@@ -13,6 +13,15 @@ class R2dbcDeadlineStorage(private val database: Database) : DeadlineStorage {
 }
 
 private class R2dbcDeadlineRepository(private val session: SqlSession) : DeadlineRepository {
+    override suspend fun lockFeeding(userId: UUID): UUID? {
+        // Serialize requests from different devices until the last meal has been applied.
+        session.query("SELECT pg_advisory_xact_lock($1)", userId.mostSignificantBits) { Unit }
+        return session.query(
+            "SELECT id FROM deadlines WHERE user_id = $1 AND status = 'COMPLETED' ORDER BY completed_at DESC, id LIMIT 1",
+            userId,
+        ) { it.uuid("id") }.firstOrNull()
+    }
+
     override suspend fun find(userId: UUID, id: UUID, lock: Boolean): Deadline? {
         val suffix = if (lock) " FOR UPDATE" else ""
         return session.query("SELECT * FROM deadlines WHERE id = $1 AND user_id = $2$suffix", id, userId) { it.toDeadline() }
@@ -71,7 +80,7 @@ private class R2dbcDeadlineRepository(private val session: SqlSession) : Deadlin
                 "DEADLINE_COMPLETED",
                 deadline.userId.toString(),
                 deadline.id.toString(),
-                reward = deadline.difficulty.reward,
+                reward = deadline.completionReward,
             ),
         )
     }

@@ -100,6 +100,7 @@ services:
     environment:
       <<: *service-env
       DB_URL: jdbc:postgresql://pets-db:5432/zaglotus
+      ZAGLOTUS_DEBUG_RESETS: ${ZAGLOTUS_DEBUG_RESETS:-false}
     depends_on:
       pets-db: {condition: service_healthy}
 
@@ -121,6 +122,7 @@ services:
       dockerfile: gateway/Dockerfile
     environment:
       ACCOUNTS_TARGET: accounts:9090
+      ZAGLOTUS_DEBUG_RESETS: ${ZAGLOTUS_DEBUG_RESETS:-false}
       DEADLINES_TARGET: deadlines:9090
       PETS_TARGET: pets:9090
       SERVICE_SECRET: ${SERVICE_SECRET:-local-development-only-service-secret-at-least-32-characters}

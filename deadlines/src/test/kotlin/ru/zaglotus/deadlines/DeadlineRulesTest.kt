@@ -37,6 +37,22 @@ class DeadlineRulesTest {
     }
 
     @Test
+    fun `overdue status depends on the original due time and cannot be undone by editing`() {
+        val key = UUID.randomUUID()
+        for (difficulty in Difficulty.entries) {
+            val deadline = create().copy(difficulty = difficulty)
+            val due = deadline.dueAt
+            val onTime = deadline.complete(key, due.minusNanos(1))
+            assertEquals(difficulty.reward, onTime.complete(key, due.plusSeconds(5)).completionReward)
+            assertEquals(-difficulty.reward, deadline.complete(key, due).completionReward)
+            assertEquals(-difficulty.reward, deadline.complete(key, due.plusSeconds(5)).completionReward)
+            assertFailsWith<ConflictError> {
+                deadline.edit("Перенос", null, due.plusSeconds(3600), Difficulty.EASY, due)
+            }
+        }
+    }
+
+    @Test
     fun `difficulty defines reward and invalid enums are rejected`() {
         assertEquals(listOf(20, 50, 100), Difficulty.entries.map { it.reward })
         assertEquals(Difficulty.HARD, difficulty("hard"))

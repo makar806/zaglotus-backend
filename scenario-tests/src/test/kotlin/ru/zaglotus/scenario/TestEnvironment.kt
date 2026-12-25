@@ -29,7 +29,8 @@ class TestEnvironment {
     val deadlinesDb = database("deadlines")
     val petsDb = database("pets")
     val petService = PetService(R2dbcPetStorage(petsDb))
-    private val petServer = AtomicReference(grpcServer(0, secret, PetGrpc(petService), DatabaseHealth(petsDb)).start())
+    private val petGrpc = PetGrpc(petService, debugResetsEnabled = true)
+    private val petServer = AtomicReference(grpcServer(0, secret, petGrpc, DatabaseHealth(petsDb)).start())
     private val petPort = petServer.get().port
     private val petChannel = serviceChannel("localhost:$petPort", secret)
     private val accountServer = grpcServer(
@@ -65,7 +66,7 @@ class TestEnvironment {
     }
 
     fun restartPets() {
-        petServer.set(grpcServer(petPort, secret, PetGrpc(petService), DatabaseHealth(petsDb)).start())
+        petServer.set(grpcServer(petPort, secret, petGrpc, DatabaseHealth(petsDb)).start())
     }
 
     fun close() = runBlocking {

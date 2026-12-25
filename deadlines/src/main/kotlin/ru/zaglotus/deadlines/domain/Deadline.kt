@@ -20,8 +20,17 @@ data class Deadline(
     val completedAt: Instant? = null,
     val completionKey: UUID? = null,
 ) {
+    // Use the time recorded at completion, never the later Kafka delivery time.
+    val completionReward: Int
+        get() = if (requireNotNull(completedAt) >= dueAt) -difficulty.reward else difficulty.reward
+
+    fun requireNotOverdue(now: Instant) {
+        if (now >= dueAt) throw ConflictError("Просроченный дедлайн нельзя изменить или удалить")
+    }
+
     fun edit(title: String, description: String?, dueAt: Instant, difficulty: Difficulty, now: Instant): Deadline {
         if (status != DeadlineStatus.OPEN) throw ConflictError("Закрытый дедлайн нельзя изменить")
+        requireNotOverdue(now)
         return validatedDeadline(id, userId, title, description, dueAt, difficulty, now).copy(createdAt = createdAt)
     }
 

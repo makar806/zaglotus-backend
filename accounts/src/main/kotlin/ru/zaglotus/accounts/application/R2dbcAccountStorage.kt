@@ -27,6 +27,14 @@ private class R2dbcUserRepository(private val session: SqlSession) : UserReposit
     override suspend fun findById(userId: UUID): User? =
         session.query("SELECT * FROM users WHERE id = $1", userId) { it.toUser() }.firstOrNull()
 
+    override suspend fun replacePasswordHash(userId: UUID, expectedHash: String, newHash: String): Boolean =
+        session.update(
+            "UPDATE users SET password_hash = $1 WHERE id = $2 AND password_hash = $3",
+            newHash,
+            userId,
+            expectedHash,
+        ) == 1L
+
     override suspend fun create(user: User, requestId: UUID) {
         session.update(
             "INSERT INTO users(id, name, email, password_hash, pet_name, request_id) VALUES ($1, $2, $3, $4, $5, $6)",

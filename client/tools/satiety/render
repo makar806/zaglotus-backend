@@ -1,0 +1,8 @@
+set -eu
+mkdir -p frames
+bash compile
+export OMP_NUM_THREADS=5
+./animate 0 0 239 1
+./animate 1 0 159 1
+./animate 2 0 139 1
+node pack.js

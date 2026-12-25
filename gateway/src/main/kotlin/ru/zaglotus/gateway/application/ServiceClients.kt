@@ -21,11 +21,32 @@ class ServiceClients(accounts: Channel, deadlines: Channel, pets: Channel) {
     suspend fun login(request: LoginCommand): AuthResult = retry {
         accounts.withDeadlineAfter(1800, TimeUnit.MILLISECONDS).login(request)
     }
+    suspend fun changePassword(request: ChangePasswordCommand) {
+        accounts.withDeadlineAfter(5000, TimeUnit.MILLISECONDS).changePassword(request)
+    }
     suspend fun profile(userId: UserId): UserProfile = retry {
         accounts.withDeadlineAfter(1500, TimeUnit.MILLISECONDS).profile(userId)
     }
     suspend fun pet(userId: UserId): PetView = retry {
         pets.withDeadlineAfter(1500, TimeUnit.MILLISECONDS).get(userId)
+    }
+    suspend fun resetDaily(userId: UserId) {
+        pets.withDeadlineAfter(2000, TimeUnit.MILLISECONDS).resetDaily(userId)
+    }
+    suspend fun resetLevel(userId: UserId) {
+        pets.withDeadlineAfter(2000, TimeUnit.MILLISECONDS).resetLevel(userId)
+    }
+    suspend fun season(userId: UserId): SeasonView = retry {
+        pets.withDeadlineAfter(2000, TimeUnit.MILLISECONDS).season(userId)
+    }
+    suspend fun acknowledgeSeason(request: ResourceId) {
+        pets.withDeadlineAfter(2000, TimeUnit.MILLISECONDS).acknowledgeSeason(request)
+    }
+    suspend fun endSeason(request: ResourceId) {
+        pets.withDeadlineAfter(2000, TimeUnit.MILLISECONDS).endSeason(request)
+    }
+    suspend fun leaderboard(userId: UserId): PetLeaderboard = retry {
+        pets.withDeadlineAfter(1500, TimeUnit.MILLISECONDS).leaderboard(userId)
     }
     suspend fun reward(id: ResourceId): RewardView = retry {
         pets.withDeadlineAfter(1500, TimeUnit.MILLISECONDS).reward(id)

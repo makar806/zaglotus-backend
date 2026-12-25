@@ -18,7 +18,7 @@ import ru.zaglotus.gateway.presentation.*
 import ru.zaglotus.platform.JwtConfig
 import java.util.UUID
 
-fun Application.gateway(clients: ServiceClients, jwt: JwtConfig) {
+fun Application.gateway(clients: ServiceClients, jwt: JwtConfig, debugResetsEnabled: Boolean = false) {
     install(ContentNegotiation) {
         json(
             Json {
@@ -40,5 +40,5 @@ fun Application.gateway(clients: ServiceClients, jwt: JwtConfig) {
             challenge { _, _ -> call.respond(HttpStatusCode.Unauthorized, ErrorResponse("unauthorized", "Требуется авторизация")) }
         }
     }
-    routing { api(clients) }
+    routing { api(clients, debugResetsEnabled) }
 }

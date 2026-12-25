@@ -15,6 +15,11 @@ class AccountGrpc(private val service: AccountService) : AccountsGrpcKt.Accounts
         service.login(request.email, request.password).toProto()
     }
 
+    override suspend fun changePassword(request: ChangePasswordCommand): Empty = grpcCall {
+        service.changePassword(uuid(request.userId), request.currentPassword, request.newPassword)
+        Empty.getDefaultInstance()
+    }
+
     override suspend fun profile(request: UserId): UserProfile = grpcCall {
         val user = service.profile(uuid(request.userId))
         UserProfile.newBuilder().setUserId(user.id.toString()).setName(user.name).setEmail(user.email).build()

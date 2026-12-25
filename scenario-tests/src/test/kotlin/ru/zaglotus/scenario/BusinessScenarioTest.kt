@@ -80,6 +80,279 @@ class BusinessScenarioTest {
     }
 
     @Test
+    fun `debug resets are disabled by default`() = testApplication {
+        application { gateway(backend.clients, backend.jwt) }
+        val user = register(client)
+        awaitPet(client, user.token)
+        val dashboard = client.get("/api/v1/dashboard") { bearerAuth(user.token) }.json()
+        assertFalse(dashboard.getValue("debugResetsEnabled").jsonPrimitive.boolean)
+        for (operation in listOf("daily", "level")) {
+            val result = client.post("/api/v1/debug/reset-$operation") { bearerAuth(user.token) }
+            assertEquals(HttpStatusCode.NotFound, result.status)
+        }
+    }
+
+    @Test
+    fun `debug resets preserve reward history and only affect the authenticated pet`() = testApplication {
+        application { gateway(backend.clients, backend.jwt, debugResetsEnabled = true) }
+        val daily = "/api/v1/debug/reset-daily"
+        val level = "/api/v1/debug/reset-level"
+        assertEquals(HttpStatusCode.Unauthorized, client.post(daily).status)
+        assertEquals(HttpStatusCode.Unauthorized, client.post(level).status)
+        val user = register(client)
+        val other = register(client)
+        awaitPet(client, user.token)
+        awaitPet(client, other.token)
+        val dashboard = client.get("/api/v1/dashboard") { bearerAuth(user.token) }.json()
+        assertTrue(dashboard.getValue("debugResetsEnabled").jsonPrimitive.boolean)
+        val owner = uuid(user.id)
+        val service = backend.petService
+        fun meal(userId: String) = BusinessEvent(
+            id = UUID.randomUUID().toString(),
+            type = "DEADLINE_COMPLETED",
+            userId = userId,
+            subjectId = UUID.randomUUID().toString(),
+            reward = 100,
+        )
+        val original = meal(user.id)
+        service.handle(original)
+        service.handle(meal(user.id))
+        service.handle(meal(other.id))
+        val unchanged = service.get(uuid(other.id))
+        val full = service.get(owner)
+        assertEquals(200, full.dailyXp)
+        val renewed = client.post("$daily?userId=${other.id}") { bearerAuth(user.token) }
+        assertEquals(HttpStatusCode.NoContent, renewed.status)
+        assertEquals(full.copy(dailyXp = 0), service.get(owner))
+        service.handle(original.copy(id = UUID.randomUUID().toString()))
+        assertEquals(full.copy(dailyXp = 0), service.get(owner))
+        assertEquals(100, service.reward(owner, uuid(original.subjectId)))
+        service.handle(meal(user.id))
+        val fed = service.get(owner)
+        assertEquals(100, fed.dailyXp)
+        assertEquals(300, fed.experience)
+        val reset = client.post("$level?userId=${other.id}") { bearerAuth(user.token) }
+        assertEquals(HttpStatusCode.NoContent, reset.status)
+        assertEquals(fed.copy(experience = 0), service.get(owner))
+        assertEquals(1, service.get(owner).level)
+        assertEquals(unchanged, service.get(uuid(other.id)))
+    }
+
+    @Test
+    fun `overdue deadline rejects moving and deletion and applies a signed penalty exactly once`() = testApplication {
+        application { gateway(backend.clients, backend.jwt) }
+        val user = register(client)
+        awaitPet(client, user.token)
+        val owner = uuid(user.id)
+        val service = backend.petService
+        for (amount in listOf(100, 20)) {
+            service.handle(
+                BusinessEvent(
+                    UUID.randomUUID().toString(),
+                    "DEADLINE_COMPLETED",
+                    user.id,
+                    UUID.randomUUID().toString(),
+                    reward = amount,
+                ),
+            )
+        }
+        for (expected in listOf(-100, -20, 0)) {
+            val id = createDeadline(client, user.token).getValue("id").jsonPrimitive.content
+            backend.deadlinesDb.transaction {
+                update("UPDATE deadlines SET due_at = now() - interval '1 minute' WHERE id = $1", uuid(id))
+            }
+            val path = "/api/v1/deadlines/$id"
+            assertEquals(HttpStatusCode.Conflict, client.delete(path) { bearerAuth(user.token) }.status)
+            val edit = client.put(path) {
+                bearerAuth(user.token)
+                contentType(ContentType.Application.Json)
+                setBody("""{"title":"Перенос","dueAt":"2035-12-03T20:01:00Z","difficulty":"EASY"}""")
+            }
+            assertEquals(HttpStatusCode.Conflict, edit.status)
+            val key = UUID.randomUUID().toString()
+            repeat(2) {
+                val response = client.post("$path/complete") {
+                    bearerAuth(user.token)
+                    header("Idempotency-Key", key)
+                }
+                assertEquals(HttpStatusCode.Accepted, response.status)
+            }
+            eventually {
+                val reward = client.get("$path/reward") { bearerAuth(user.token) }.json()
+                reward.getValue("status").jsonPrimitive.content == "APPLIED" &&
+                    reward.getValue("gainedExperience").jsonPrimitive.int == expected
+            }
+            val pet = service.get(owner)
+            assertEquals(1, pet.level)
+            assertEquals(120, pet.dailyXp)
+            assertEquals(if (expected == -100) 20 else 0, pet.experience)
+            service.handle(BusinessEvent(UUID.randomUUID().toString(), "DEADLINE_COMPLETED", user.id, id, reward = -100))
+            assertEquals(pet, service.get(owner))
+        }
+        assertEquals(5, service.get(owner).meals)
+    }
+
+    @Test
+    fun `concurrent rewards share one UTC allowance and zero XP is applied only once`() = testApplication {
+        application { gateway(backend.clients, backend.jwt) }
+        val user = register(client)
+        awaitPet(client, user.token)
+        val owner = uuid(user.id)
+
+        fun completion(amount: Int) = BusinessEvent(
+            id = UUID.randomUUID().toString(),
+            type = "DEADLINE_COMPLETED",
+            userId = user.id,
+            subjectId = UUID.randomUUID().toString(),
+            reward = amount,
+        )
+
+        val service = backend.petService
+        service.handle(completion(100))
+        service.handle(completion(20))
+        val racing = List(3) { completion(100) }
+        coroutineScope { racing.map { async { service.handle(it) } }.awaitAll() }
+        val amounts = racing.map { requireNotNull(service.reward(owner, uuid(it.subjectId))) }
+        assertEquals(listOf(0, 0, 80), amounts.sorted())
+        val duplicate = racing[amounts.indexOf(0)]
+        service.handle(duplicate)
+        service.handle(duplicate.copy(id = UUID.randomUUID().toString()))
+        assertEquals(5, service.get(owner).meals)
+        val dashboard = client.get("/api/v1/dashboard") { bearerAuth(user.token) }.json()
+        val pet = dashboard.getValue("pet").jsonObject
+        assertEquals(200, pet.getValue("dailyXp").jsonPrimitive.int)
+        assertEquals(200, pet.getValue("experience").jsonPrimitive.int)
+
+        val id = createDeadline(client, user.token).getValue("id").jsonPrimitive.content
+        val response = client.post("/api/v1/deadlines/$id/complete") { bearerAuth(user.token) }
+        assertEquals(HttpStatusCode.Conflict, response.status)
+        val current = client.get("/api/v1/deadlines/$id") { bearerAuth(user.token) }.json()
+        assertEquals("OPEN", current.getValue("status").jsonPrimitive.content)
+        assertEquals(5, service.get(owner).meals)
+
+        backend.petsDb.transaction {
+            update("UPDATE rewards SET applied_at = now() - interval '24 hours' WHERE user_id = $1", owner)
+        }
+        assertEquals(0, service.get(owner).dailyXp)
+        service.handle(duplicate.copy(id = UUID.randomUUID().toString()))
+        assertEquals(0, service.get(owner).dailyXp)
+        service.handle(completion(100))
+        assertEquals(300, service.get(owner).experience)
+        assertEquals(100, service.get(owner).dailyXp)
+        assertEquals(6, service.get(owner).meals)
+    }
+
+    @Test
+    fun `season split and acknowledgement are idempotent and owner scoped`() = testApplication {
+        application { gateway(backend.clients, backend.jwt, debugResetsEnabled = true) }
+        val end = "/api/v1/debug/end-season"
+        assertEquals(HttpStatusCode.Unauthorized, client.post(end).status)
+        val user = register(client)
+        val other = register(client)
+        awaitPet(client, user.token)
+        awaitPet(client, other.token)
+        suspend fun season(token: String = user.token) =
+            client.get("/api/v1/dashboard") { bearerAuth(token) }.json().getValue("season").jsonObject
+        val owner = uuid(user.id)
+        val service = backend.petService
+        val before = season()
+        val key = UUID.randomUUID().toString()
+        val meals = listOf(100, 100, 20, -50).map {
+            BusinessEvent(UUID.randomUUID().toString(), "DEADLINE_COMPLETED", user.id, UUID.randomUUID().toString(), reward = it)
+        }
+        meals.forEach { service.handle(it) }
+        val state = service.get(owner)
+        assertEquals(200, state.dailyXp)
+        assertEquals(150, state.experience)
+        assertEquals(150, season().getValue("xp").jsonPrimitive.int)
+        repeat(2) {
+            val result = client.post("$end?userId=${other.id}") {
+                bearerAuth(user.token)
+                header("Idempotency-Key", key)
+            }
+            assertEquals(HttpStatusCode.NoContent, result.status)
+        }
+        val next = season()
+        val pending = next.getValue("pending").jsonArray.single().jsonObject
+        assertEquals(150, pending.getValue("xp").jsonPrimitive.int)
+        assertEquals(meals.map { it.subjectId }.toSet(), pending.getValue("deadlineIds").jsonArray.map { it.jsonPrimitive.content }.toSet())
+        assertEquals(before.getValue("startsAt"), pending.getValue("startsAt"))
+        assertEquals(next.getValue("startsAt"), pending.getValue("endsAt"))
+        assertEquals(before.getValue("endsAt"), next.getValue("endsAt"))
+        assertEquals(0, next.getValue("xp").jsonPrimitive.int)
+        assertEquals(state, service.get(owner))
+        assertTrue(season(other.token).getValue("pending").jsonArray.isEmpty())
+        val board = client.get("/api/v1/leaderboard") { bearerAuth(user.token) }.bodyAsText()
+        val mine = Json.parseToJsonElement(board).jsonArray.map { it.jsonObject }.single { it.getValue("isMe").jsonPrimitive.boolean }
+        assertEquals(0, mine.getValue("seasonXp").jsonPrimitive.int)
+        assertEquals(150, mine.getValue("experience").jsonPrimitive.int)
+        val ack = "/api/v1/seasons/${pending.getValue("id").jsonPrimitive.content}/ack"
+        assertEquals(HttpStatusCode.Unauthorized, client.post(ack).status)
+        assertEquals(HttpStatusCode.NotFound, client.post(ack) { bearerAuth(other.token) }.status)
+        assertEquals(next, season())
+        repeat(2) { assertEquals(HttpStatusCode.NoContent, client.post(ack) { bearerAuth(user.token) }.status) }
+        assertTrue(season().getValue("pending").jsonArray.isEmpty())
+        assertEquals(HttpStatusCode.NoContent, client.post(end) { bearerAuth(user.token) }.status)
+        assertTrue(season().getValue("pending").jsonArray.single().jsonObject.getValue("deadlineIds").jsonArray.isEmpty())
+    }
+
+    @Test
+    fun `season rollover keeps old meals and skips empty months`() = testApplication {
+        application { gateway(backend.clients, backend.jwt) }
+        val user = register(client)
+        awaitPet(client, user.token)
+        assertEquals(HttpStatusCode.NotFound, client.post("/api/v1/debug/end-season") { bearerAuth(user.token) }.status)
+        val owner = uuid(user.id)
+        fun at(utc: String) = ru.zaglotus.pets.application.PetService(
+            ru.zaglotus.pets.application.R2dbcPetStorage(
+                backend.petsDb,
+                java.time.Clock.fixed(java.time.Instant.parse(utc), java.time.ZoneOffset.UTC),
+            ),
+        )
+        val old = at("2024-12-31T20:59:59Z")
+        val new = at("2024-12-31T21:00:00Z")
+        val empty = at("2025-03-01T22:00:00Z")
+        val meal = BusinessEvent(UUID.randomUUID().toString(), "DEADLINE_COMPLETED", user.id, UUID.randomUUID().toString(), reward = 100)
+        old.handle(meal)
+        assertEquals(100, old.season(owner).xp)
+        assertEquals(0, new.season(owner).xp)
+        assertEquals(0, new.leaderboard().single { it.pet.userId == owner }.seasonXp)
+        new.handle(meal.copy(id = UUID.randomUUID().toString()))
+        assertEquals(0, new.season(owner).xp)
+        assertEquals(1, empty.season(owner).pending.size)
+        assertEquals(listOf(uuid(meal.subjectId)), empty.season(owner).pending.single().deadlineIds)
+        assertEquals(100, empty.get(owner).experience)
+        assertEquals(2, empty.get(owner).level)
+        assertEquals(1, empty.get(owner).meals)
+    }
+
+    @Test
+    fun `leaderboard only reveals pet stats and identifies viewer even when names coincide`() = testApplication {
+        application { gateway(backend.clients, backend.jwt) }
+        val path = "/api/v1/leaderboard"
+        assertEquals(HttpStatusCode.Unauthorized, client.get(path).status)
+        val first = register(client)
+        val second = register(client)
+        awaitPet(client, first.token)
+        awaitPet(client, second.token)
+        backend.petsDb.transaction {
+            update("UPDATE pets SET experience = 300, meals = 3 WHERE user_id = $1", uuid(first.id))
+        }
+        for (viewer in listOf(first, second)) {
+            val response = client.get(path) { bearerAuth(viewer.token) }
+            assertEquals(HttpStatusCode.OK, response.status)
+            val board = Json.parseToJsonElement(response.bodyAsText()).jsonArray.map { it.jsonObject }
+            val xp = board.map { it.getValue("seasonXp").jsonPrimitive.int }
+            assertEquals(xp.sortedDescending(), xp)
+            assertTrue(board.size >= 2)
+            board.forEach { assertEquals(setOf("name", "experience", "level", "meals", "isMe", "seasonXp"), it.keys) }
+            val mine = board.single { it.getValue("isMe").jsonPrimitive.boolean }
+            assertEquals(if (viewer == first) 300 else 0, mine.getValue("experience").jsonPrimitive.int)
+            assertEquals(if (viewer == first) 3 else 1, mine.getValue("level").jsonPrimitive.int)
+        }
+    }
+
+    @Test
     fun `unavailable pet service does not close deadline or enqueue reward`() = testApplication {
         application { gateway(backend.clients, backend.jwt) }
         val user = register(client)
@@ -194,7 +467,7 @@ class BusinessScenarioTest {
                 "DEADLINE_COMPLETED",
                 UUID.randomUUID().toString(),
                 UUID.randomUUID().toString(),
-                reward = -20,
+                reward = -21,
             )
         backend.producer.send(EVENTS_TOPIC, invalid.userId, eventJson.encodeToString(invalid))
         withContext(Dispatchers.IO) {

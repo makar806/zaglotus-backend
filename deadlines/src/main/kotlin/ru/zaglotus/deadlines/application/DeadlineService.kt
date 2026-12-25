@@ -41,6 +41,9 @@ class DeadlineService(private val storage: DeadlineStorage, private val pets: Pe
 
     suspend fun delete(userId: UUID, id: UUID) {
         storage.transaction {
+            val current = find(userId, id, lock = true) ?: throw MissingError("Открытый дедлайн не найден")
+            if (current.status != DeadlineStatus.OPEN) throw MissingError("Открытый дедлайн не найден")
+            current.requireNotOverdue(clock.instant())
             if (!delete(userId, id)) throw MissingError("Открытый дедлайн не найден")
         }
     }
@@ -49,7 +52,7 @@ class DeadlineService(private val storage: DeadlineStorage, private val pets: Pe
         val current = find(userId, id, lock = true) ?: throw MissingError("Дедлайн не найден")
         val completed = current.complete(requestId, clock.instant())
         if (current.status == DeadlineStatus.COMPLETED) return@transaction completed
-        pets.requirePet(userId)
+        pets.requireAppetite(userId, lockFeeding(userId))
         complete(completed)
         enqueueCompletion(completed)
         logger.info("Deadline completed, reward queued: deadlineId={}, userId={}", id, userId)

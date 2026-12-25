@@ -1,0 +1,3 @@
+CREATE DATABASE accounts;
+CREATE DATABASE deadlines;
+CREATE DATABASE pets;
